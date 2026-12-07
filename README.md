@@ -74,7 +74,6 @@ gcx login
 - Full traces are not downloaded. A trace can cross scopes, so the app only lists trace summaries from the scope and links to Grafana.
 - The Grafana Explore link format has not been checked against a live Grafana.
 - The app is not sandboxed, because it has to run gcx.
-- No app icon yet.
 
 ## Try it without Grafana
 

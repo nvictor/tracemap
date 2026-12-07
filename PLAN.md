@@ -28,7 +28,7 @@
 - [x] Sparkle and release workflow, CI workflow.
 - [x] README.
 - [ ] Validate against a live Grafana stack with an authenticated gcx context.
-- [ ] App icon.
+- [x] App icon.
 - [ ] First release (needs release secrets in the repo).
 
 ## Open questions
