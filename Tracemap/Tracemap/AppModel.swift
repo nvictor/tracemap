@@ -125,6 +125,18 @@ final class AppModel {
         }
     }
 
+    // MARK: Scope files
+
+    func exportScopes() throws -> Data { try store.encode(scopes) }
+
+    /// Checks a file before asking to replace anything.
+    func checkScopes(_ data: Data) throws -> [Scope] { try store.decode(data, dialect: AppInfo.dialect) }
+
+    func importScopes(_ data: Data) throws {
+        scopes = try store.replace(with: data, dialect: AppInfo.dialect)
+        if selectedScope == nil { selectedScopeID = nil }
+    }
+
     /// Data sources a scope can point at, for the scope editor. Connection metadata only, no telemetry.
     func datasources(context: String) async throws -> [GCXDatasource] {
         if demo { return AppInfo.builtinDatasources }

@@ -72,6 +72,19 @@ public struct Scope: Codable, Hashable, Sendable, Identifiable {
         self.matchers = matchers
     }
 
+    enum CodingKeys: String, CodingKey { case id, name, context, datasourceUID, datasourceName, matchers }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        context = try container.decode(String.self, forKey: .context)
+        datasourceUID = try container.decode(String.self, forKey: .datasourceUID)
+        // Only used for display, so a hand-written file may leave it out.
+        datasourceName = try container.decodeIfPresent(String.self, forKey: .datasourceName) ?? datasourceUID
+        matchers = try container.decode([Matcher].self, forKey: .matchers)
+    }
+
     /// Identifies the data a scope selects. Cached data is only reused under the same key.
     public var key: String {
         let rendered = matchers.map { "\($0.label)\($0.op.rawValue)\($0.value)" }.sorted().joined(separator: "\u{1F}")
@@ -185,6 +198,22 @@ public struct ValidatedScope: Sendable, Hashable {
 }
 
 /// Scopes live in one small JSON file owned by the app. The layout is the same in Alertmap, Logmap, and Tracemap.
+public enum ScopeFileError: LocalizedError, Equatable {
+    case unreadable
+    case unsupportedVersion(Int)
+    case duplicateID
+    case invalidScope(name: String, reason: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadable: "This is not a scopes file. A field is missing or has the wrong type."
+        case .unsupportedVersion(let version): "Scopes file version \(version) is not supported. Use version 1."
+        case .duplicateID: "Two scopes share the same id."
+        case .invalidScope(let name, let reason): "Scope \"\(name)\" cannot be imported. \(reason)"
+        }
+    }
+}
+
 public struct ScopeStore: Sendable {
     struct File: Codable {
         var version = 1
@@ -210,8 +239,44 @@ public struct ScopeStore: Sendable {
 
     public func save(_ scopes: [Scope]) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encode(scopes).write(to: url, options: .atomic)
+    }
+
+    /// The saved file and an exported file are the same format.
+    public func encode(_ scopes: [Scope]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(File(scopes: scopes)).write(to: url, options: .atomic)
+        return try encoder.encode(File(scopes: scopes))
+    }
+
+    /// Reads an import file. One bad scope refuses the whole file, so nothing unusable or unrestricted gets in.
+    public func decode(_ data: Data, dialect: ScopeDialect) throws -> [Scope] {
+        let file: File
+        do {
+            file = try JSONDecoder().decode(File.self, from: data)
+        } catch {
+            throw ScopeFileError.unreadable
+        }
+        guard file.version == 1 else { throw ScopeFileError.unsupportedVersion(file.version) }
+        guard Set(file.scopes.map(\.id)).count == file.scopes.count else { throw ScopeFileError.duplicateID }
+        for scope in file.scopes {
+            do {
+                _ = try scope.validated(for: dialect)
+            } catch {
+                throw ScopeFileError.invalidScope(name: scope.name, reason: error.localizedDescription)
+            }
+        }
+        return file.scopes
+    }
+
+    /// Replaces every saved scope with the file's scopes, keeping a backup of the old file beside it.
+    public func replace(with data: Data, dialect: ScopeDialect) throws -> [Scope] {
+        let scopes = try decode(data, dialect: dialect)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let backup = url.deletingLastPathComponent().appendingPathComponent("scopes-backup-\(UUID().uuidString).json")
+            try FileManager.default.copyItem(at: url, to: backup)
+        }
+        try save(scopes)
+        return scopes
     }
 }

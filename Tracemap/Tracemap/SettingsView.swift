@@ -1,6 +1,7 @@
 import TracemapCore
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -90,6 +91,10 @@ private struct ScopeSettings: View {
     @State private var draft = Scope()
     @State private var datasources: [GCXDatasource] = []
     @State private var datasourceError: String?
+    @State private var importing = false
+    @State private var exporting: ScopesDocument?
+    @State private var pending: (data: Data, count: Int)?
+    @State private var fileError: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -102,6 +107,14 @@ private struct ScopeSettings: View {
                     Button(action: add) { Image(systemName: "plus") }.help("New scope")
                     Button(action: remove) { Image(systemName: "minus") }.disabled(selection == nil).help("Delete scope")
                     Spacer()
+                    Menu {
+                        Button("Import Scopes…") { importing = true }.disabled(model.demo)
+                        Button("Export Scopes…") { export() }.disabled(model.scopes.isEmpty)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("Import or export scopes as JSON")
                 }
                 .buttonStyle(.borderless).padding(6)
             }
@@ -119,6 +132,55 @@ private struct ScopeSettings: View {
         .onAppear { selection = selection ?? model.selectedScopeID ?? model.scopes.first?.id }
         .onChange(of: selection, initial: true) { load() }
         .task(id: draft.context) { await loadDatasources() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { read($0) }
+        .fileExporter(
+            isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
+            document: exporting, contentType: .json, defaultFilename: "\(AppInfo.name) Scopes"
+        ) { result in
+            if case .failure(let error) = result { fileError = error.localizedDescription }
+        }
+        .confirmationDialog(
+            "Replace all scopes?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Replace", role: .destructive) { confirmImport() }
+        } message: {
+            Text("Scopes in the file: \(pending?.count ?? 0). Scopes replaced: \(model.scopes.count). A backup of the current file is kept.")
+        }
+        .alert("Scopes file", isPresented: Binding(get: { fileError != nil }, set: { if !$0 { fileError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(fileError ?? "")
+        }
+    }
+
+    private func export() {
+        do {
+            exporting = ScopesDocument(data: try model.exportScopes())
+        } catch {
+            fileError = error.localizedDescription
+        }
+    }
+
+    private func read(_ result: Result<URL, Error>) {
+        do {
+            let data = try Data(contentsOf: result.get())
+            pending = (data, try model.checkScopes(data).count)
+        } catch {
+            fileError = error.localizedDescription
+        }
+    }
+
+    private func confirmImport() {
+        guard let data = pending?.data else { return }
+        pending = nil
+        do {
+            try model.importScopes(data)
+            selection = model.selectedScopeID ?? model.scopes.first?.id
+            load()
+        } catch {
+            fileError = error.localizedDescription
+        }
     }
 
     private var problem: String? {
@@ -308,5 +370,21 @@ struct ListField: View {
     private func commit() {
         let parsed = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if parsed != values { values = parsed }
+    }
+}
+
+/// The bytes of an exported scopes file.
+private struct ScopesDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    var data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }

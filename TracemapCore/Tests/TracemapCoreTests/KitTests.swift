@@ -167,6 +167,46 @@ func scope(_ matchers: [Matcher], uid: String = "ds-1") -> Scope {
         #expect(loaded[0].key == saved[0].key)
         #expect(String(decoding: try Data(contentsOf: url), as: UTF8.self).contains(#""operator" : "=~""#))
     }
+
+    @Test func importReplacesScopesAndKeepsABackup() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ScopeStore(url: folder.appendingPathComponent("scopes.json"))
+        try store.save([scope([Matcher(label: "namespace", value: "old")])])
+        let incoming = [scope([Matcher(label: "namespace", value: "new")])]
+        let result = try store.replace(with: store.encode(incoming), dialect: .labels)
+        #expect(result.map(\.id) == incoming.map(\.id))
+        #expect(store.load().map(\.key) == incoming.map(\.key))
+        let backups = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("scopes-backup-") }
+        #expect(backups.count == 1)
+    }
+
+    @Test func importRefusesBadFilesAndChangesNothing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ScopeStore(url: folder.appendingPathComponent("scopes.json"))
+        let kept = [scope([Matcher(label: "namespace", value: "keep")])]
+        try store.save(kept)
+
+        #expect(throws: ScopeFileError.unreadable) { try store.replace(with: Data("{}".utf8), dialect: .labels) }
+        #expect(throws: ScopeFileError.unsupportedVersion(2)) {
+            try store.replace(with: Data(#"{"version":2,"scopes":[]}"#.utf8), dialect: .labels)
+        }
+        let one = scope([Matcher(label: "namespace", value: "a")])
+        #expect(throws: ScopeFileError.duplicateID) { try store.replace(with: store.encode([one, one]), dialect: .labels) }
+        let everything = try store.encode([scope([Matcher(label: "namespace", op: .regex, value: ".*")])])
+        #expect(throws: ScopeFileError.self) { try store.replace(with: everything, dialect: .labels) }
+        #expect(store.load().map(\.key) == kept.map(\.key))
+    }
+
+    @Test func importAcceptsAFileWithoutADatasourceName() throws {
+        let json = """
+            {"version":1,"scopes":[{"id":"D74453B8-06B6-4AD8-870F-9A10B8FA9AA1","name":"A","context":"prod",
+             "datasourceUID":"abc","matchers":[{"label":"namespace","operator":"=","value":"a"}]}]}
+            """
+        let scopes = try ScopeStore(url: URL(fileURLWithPath: "/dev/null")).decode(Data(json.utf8), dialect: .labels)
+        #expect(scopes.first?.datasourceName == "abc")
+    }
 }
 
 @Suite struct GCXTests {
