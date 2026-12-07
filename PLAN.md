@@ -29,7 +29,7 @@
 - [x] README.
 - [ ] Validate against a live Grafana stack with an authenticated gcx context.
 - [x] App icon.
-- [ ] First release (needs release secrets in the repo).
+- [x] First release (v0.1.0).
 
 ## Open questions
 
