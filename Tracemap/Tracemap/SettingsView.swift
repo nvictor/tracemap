@@ -9,16 +9,43 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.settingsTab) {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            GeneralSettings().fixedSettingsTab().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
             ScopeSettings().tabItem { Label("Scopes", systemImage: "scope") }.tag("scopes")
-            MappingSettings().tabItem { Label("Mapping", systemImage: "tag") }.tag("mapping")
-            AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag("appearance")
-            UpdateSettings().tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag("updates")
+            MappingSettings().fixedSettingsTab().tabItem { Label("Mapping", systemImage: "tag") }.tag("mapping")
+            AppearanceSettings().fixedSettingsTab().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag("appearance")
+            UpdateSettings().fixedSettingsTab().tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag("updates")
         }
         .formStyle(.grouped)
-        .frame(width: 620)
-        .fixedSize(horizontal: false, vertical: true)
     }
+}
+
+private extension View {
+    /// Tabs other than Scopes keep a fixed width and fit their content height.
+    func fixedSettingsTab() -> some View {
+        frame(width: 620).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// SwiftUI leaves the Settings window fixed and rewrites its style mask, so `.resizable` is
+/// re-applied for as long as this view is in the window.
+private struct ResizableWindow: NSViewRepresentable {
+    final class Probe: NSView {
+        private var observation: NSKeyValueObservation?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            observation = nil
+            window?.styleMask.remove(.resizable)
+            observation = newWindow?.observe(\.styleMask, options: [.initial]) { window, _ in
+                MainActor.assumeIsolated {
+                    if !window.styleMask.contains(.resizable) { window.styleMask.insert(.resizable) }
+                }
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 private struct GeneralSettings: View {
@@ -128,7 +155,8 @@ private struct ScopeSettings: View {
                     description: Text("A scope names a gcx context, a data source, and the matchers every query must carry."))
             }
         }
-        .frame(height: 430)
+        .frame(minWidth: 620, maxWidth: .infinity, minHeight: 430, maxHeight: .infinity)
+        .background(ResizableWindow())
         .onAppear { selection = selection ?? model.selectedScopeID ?? model.scopes.first?.id }
         .onChange(of: selection, initial: true) { load() }
         .task(id: draft.context) { await loadDatasources() }
